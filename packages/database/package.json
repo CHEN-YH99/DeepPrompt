@@ -9,16 +9,17 @@
     "seed:bulk": "tsx src/seed-bulk.ts",
     "lint": "echo \"No database lint rules yet\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"No database tests yet\""
+    "test": "echo \"No database tests yet\"",
+    "seed": "tsx src/migrate.ts --seed-only"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "tsx": "^4.19.4"
   },
   "devDependencies": {
     "@types/node": "^22.15.21",
     "@types/pg": "^8.11.10",
-    "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   }
 }
