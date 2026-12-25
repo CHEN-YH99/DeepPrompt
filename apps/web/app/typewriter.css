@@ -72,35 +72,7 @@ main > .page-grid.two-col:first-of-type > .section:nth-child(2)::after {
   }
 }
 
-/* Typewriter headline character animation */
-main > .page-grid.two-col:first-of-type > .section:first-child .headline {
-  opacity: 0;
-}
-
-main > .page-grid.two-col:first-of-type > .section:first-child .headline[data-typewriter="done"] {
-  opacity: 1;
-}
-
-main > .page-grid.two-col:first-of-type > .section:first-child .headline .typewriter-char {
-  display: inline-block;
-  opacity: 0;
-  animation: typewriter-char-pop 90ms ease-out forwards;
-  will-change: opacity, transform;
-}
-
-@keyframes typewriter-char-pop {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-    filter: blur(1px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-    filter: blur(0);
-  }
-}
-
+/* 标题文字始终保留原始 DOM，揭示动画由 Web Animations API 播放。 */
 main > .page-grid.two-col:first-of-type > .section:first-child .headline::after {
   content: "\258D";
   display: inline-block;
@@ -109,7 +81,7 @@ main > .page-grid.two-col:first-of-type > .section:first-child .headline::after 
   vertical-align: baseline;
   color: var(--danger);
   opacity: 0;
-  animation: headline-cursor-blink 0.7s steps(2, end) var(--typewriter-finish-ms, 2200ms) infinite;
+  animation: headline-cursor-blink 0.7s steps(2, end) 1200ms infinite;
 }
 
 @keyframes headline-cursor-blink {
@@ -144,11 +116,6 @@ main > .page-grid.two-col:first-of-type > .section:first-child .headline::after 
     clip-path: none;
     animation: none;
     opacity: 1;
-  }
-
-  main > .page-grid.two-col:first-of-type > .section:first-child .headline .typewriter-char {
-    opacity: 1;
-    animation: none;
   }
 
   main > .page-grid.two-col:first-of-type > .section:first-child .headline::after {

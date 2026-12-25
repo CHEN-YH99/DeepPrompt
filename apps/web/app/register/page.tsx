@@ -1,61 +1,20 @@
-import { RegisterForm } from "@/components/register-form";
-import { SectionHeader } from "@/components/section-header";
-import { getDictionary } from "@/lib/i18n";
-
-type RegisterPageProps = {
-  searchParams?: Promise<{
-    error?: string;
-    invite?: string;
-  }>;
-};
-
-export default async function RegisterPage({ searchParams }: RegisterPageProps) {
-  const dict = getDictionary();
-  const inviteRequired =
-    (process.env.NEXT_PUBLIC_INVITE_REQUIRED ?? "false").toLowerCase() === "true";
-
-  function getErrorMessage(error?: string) {
-    if (error === "email_or_phone_exists") return dict.register.msgExists;
-    if (error === "invalid_register_payload") return dict.register.msgInvalid;
-    if (error === "api_unreachable") return dict.register.msgApiUnreachable;
-    if (error === "register_failed") return dict.register.msgFailed;
-    if (error === "invite_required") return "需要邀请码才能注册，请联系内测组获取。";
-    if (error === "invite_invalid") return "邀请码无效或已被全部使用。";
-    if (error === "invite_expired") return "邀请码已过期。";
-    return "";
-  }
-
-  const resolvedSearchParams = searchParams ? await searchParams : undefined;
-  const errorMessage = getErrorMessage(resolvedSearchParams?.error);
-  const presetInvite = resolvedSearchParams?.invite ?? "";
-
+export default function RegisterPage() {
   return (
     <main className="shell">
       <section className="page-grid two-col">
         <div className="section" data-unit="UNIT / REG-01">
-          <div className="eyebrow">{dict.register.heroKicker}</div>
-          <h1 className="headline">
-            {dict.register.heroTitleLine1}
-            <br />
-            {dict.register.heroTitleLine2}
-            <br />
-            {dict.register.heroTitleLine3}
-          </h1>
-          <p className="lede">{dict.register.heroLede}</p>
+          <div className="eyebrow">IDENTITY / IMAGORA</div>
+          <h1 className="headline">注册从 Imagora 开始</h1>
+          <p className="lede">Imagora 负责统一账号登录与注册。创建完成后会自动返回 DeepPrompt。</p>
         </div>
         <div className="section" data-unit="UNIT / REG-02">
-          <SectionHeader
-            eyebrow={dict.register.formEyebrow}
-            title={dict.register.formTitle}
-            copy={dict.register.formCopy}
-          />
-          <RegisterForm
-            commonLabels={dict.common}
-            errorMessage={errorMessage}
-            inviteRequired={inviteRequired}
-            labels={dict.register}
-            presetInvite={presetInvite}
-          />
+          <div className="eyebrow">CREATE ACCOUNT</div>
+          <h2 className="section-title">前往 Imagora 注册</h2>
+          <p className="lede" style={{ marginTop: 12 }}>新注册的 DeepPrompt 账号仍按 DeepPrompt 自己的邀请码规则创建，管理员身份也只由 DeepPrompt 本地角色决定。</p>
+          <div className="action-row" style={{ marginTop: 24 }}>
+            <a className="action" href="/auth/imagora/start?mode=register">Imagora 注册</a>
+            <a className="ghost-action" href="/login">返回登录</a>
+          </div>
         </div>
       </section>
     </main>

@@ -22,6 +22,7 @@ export function UserNav({
   // 客户端不再发 /api/auth/session。logout 走 window.location.href 触发完整刷新，
   // 因此 prop 变化只在 hard reload 时发生 —— derived state 完全够用。
   const [nickname, setNickname] = useState<string | null>(initialNickname);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   function handleLogout() {
@@ -46,11 +47,34 @@ export function UserNav({
     <div className="user-nav">
       <button
         className="nav-link nav-user"
-        onClick={() => setShowLogoutConfirm(true)}
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+        onClick={() => setMenuOpen((open) => !open)}
         type="button"
       >
         {nickname}
       </button>
+      {menuOpen && (
+        <div className="user-menu" role="menu">
+          <Link className="user-menu-item" href="/me/prompts" onClick={() => setMenuOpen(false)} role="menuitem">
+            我的
+          </Link>
+          <Link className="user-menu-item" href="/me/account" onClick={() => setMenuOpen(false)} role="menuitem">
+            账号设置
+          </Link>
+          <button
+            className="user-menu-item user-menu-logout"
+            onClick={() => {
+              setMenuOpen(false);
+              setShowLogoutConfirm(true);
+            }}
+            role="menuitem"
+            type="button"
+          >
+            退出账号
+          </button>
+        </div>
+      )}
       {showLogoutConfirm && (
         <ConfirmDialog
           cancelLabel="取消"

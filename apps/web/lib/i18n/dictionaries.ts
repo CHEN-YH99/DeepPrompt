@@ -40,7 +40,7 @@ type CommonDict = {
 
 export type Dictionary = {
   common: CommonDict;
-  nav: Record<"home" | "search" | "models" | "publish" | "myPrompts" | "login" | "logout" | "confirmLogout", string>;
+  nav: Record<"home" | "search" | "models" | "generate" | "publish" | "myPrompts" | "login" | "logout" | "confirmLogout", string>;
   home: {
     heroKicker: string;
     heroTitleLine1: string;
@@ -140,6 +140,8 @@ export type Dictionary = {
     feedEmpty: string;
   };
   publish: {
+    generateAction: string;
+    generateHint: string;
     heroKicker: string;
     heroTitleLine1: string;
     heroTitleLine2: string;
@@ -191,6 +193,7 @@ export type Dictionary = {
   };
   detail: {
     promptKicker: string;
+    actionGenerateInImagora: string;
     actionOpenModelZone: string;
     actionOpenModelLink: string;
     actionReport: string;
@@ -424,6 +427,7 @@ const zhCN: Dictionary = {
     home: "首页",
     search: "搜索",
     models: "模型",
+    generate: "AI 生图",
     publish: "发布",
     myPrompts: "我的",
     login: "登录",
@@ -537,6 +541,8 @@ const zhCN: Dictionary = {
     feedEmpty: "该模型还没有公开发布的提示词，欢迎贡献第一条。"
   },
   publish: {
+    generateAction: "保存草稿并去 Imagora 生图",
+    generateHint: "登录后填写标题、提示词，选择模型和风格，无需先上传图片。点击后将保存私密草稿并前往 Imagora；生图完成后点击「存到 DeepPrompt」，图片会关联到这份草稿。",
     heroKicker: "[ 提交提示词 · 分步表单 ]",
     heroTitleLine1: "发布",
     heroTitleLine2: "控制",
@@ -578,11 +584,11 @@ const zhCN: Dictionary = {
     usageTags: "使用场景标签",
     colorTags: "色调标签",
     imageFiles: "图片文件 / 1~6 张",
-    imageHint: "优先上传本地图片，最多 6 张，每张不超过 10MB。",
+    imageHint: "最多 6 张，每张不超过 10MB。保存草稿或去生图时可暂不上传。",
     imageUrl: "图片 URL / 备用",
-    imageUrlHint: "没有本地文件时，可退回单张图片 URL。两者至少提供一种。",
+    imageUrlHint: "正式发布时，图片文件和图片 URL 至少提供一种；草稿可暂不提供。",
     errorLoginRequired: "请先登录再发布提示词。",
-    errorInvalidPayload: "标题至少 4 字、提示词至少 12 字，模型和图片（文件或链接）不能为空。",
+    errorInvalidPayload: "标题至少 4 字、提示词至少 12 字，必须选择模型。正式发布还需提供图片，保存草稿或去生图不需要。",
     errorApiUnreachable: "后端服务不可达，请确认 API 服务已启动。",
     errorUploadFailed: "图片上传失败，请检查文件格式、数量或大小后重试。",
     errorPublishFailed: "发布失败，请检查字段后重试。",
@@ -590,6 +596,7 @@ const zhCN: Dictionary = {
   },
   detail: {
     promptKicker: "[ 提示词档案 · {id} ]",
+    actionGenerateInImagora: "去 Imagora 生成同款",
     actionOpenModelZone: "进入模型专区",
     actionOpenModelLink: "打开模型链接",
     actionReport: "举报内容",
@@ -865,6 +872,7 @@ const enUS: Dictionary = {
     home: "HOME",
     search: "SEARCH",
     models: "MODELS",
+    generate: "AI IMAGES",
     publish: "PUBLISH",
     myPrompts: "MY PROMPTS",
     login: "LOGIN",
@@ -980,6 +988,8 @@ const enUS: Dictionary = {
     feedEmpty: "No public prompts on this model yet. Be the first to contribute."
   },
   publish: {
+    generateAction: "SAVE DRAFT & GENERATE IN IMAGORA",
+    generateHint: "Sign in, enter a title and prompt, and select a model and style. No image is needed yet. This saves a private draft and opens Imagora. After generating, choose Save to DeepPrompt to attach the image to this draft.",
     heroKicker: "[ SUBMIT PROMPT / STEP FLOW ]",
     heroTitleLine1: "PUBLISH",
     heroTitleLine2: "CONTROL",
@@ -1021,12 +1031,12 @@ const enUS: Dictionary = {
     usageTags: "USAGE TAGS",
     colorTags: "COLOR TAGS",
     imageFiles: "IMAGE FILES / 1-6",
-    imageHint: "Prefer local images; up to 6, max 10MB each.",
+    imageHint: "Up to 6 images, max 10MB each. Images are optional when saving a draft or opening Imagora.",
     imageUrl: "IMAGE URL / FALLBACK",
-    imageUrlHint: "Fall back to a single image URL when no local file is available.",
+    imageUrlHint: "Publishing requires an image file or URL. Drafts can be saved without an image.",
     errorLoginRequired: "Please log in before publishing a prompt.",
     errorInvalidPayload:
-      "Title (4+ chars), prompt text (12+ chars), model, and either an image file or a fallback URL are required.",
+      "Title (4+ chars), prompt text (12+ chars), and model are required. Images are required for publishing, but optional for drafts and generation.",
     errorApiUnreachable: "API service is unreachable. Make sure the API is running.",
     errorUploadFailed: "Image upload failed. Check format, count and size, then retry.",
     errorPublishFailed: "Publish failed. Verify the fields and retry.",
@@ -1034,6 +1044,7 @@ const enUS: Dictionary = {
   },
   detail: {
     promptKicker: "[ PROMPT DOSSIER / {id} ]",
+    actionGenerateInImagora: "GENERATE IN IMAGORA",
     actionOpenModelZone: "OPEN MODEL ZONE",
     actionOpenModelLink: "OPEN MODEL LINK",
     actionReport: "REPORT ENTRY",

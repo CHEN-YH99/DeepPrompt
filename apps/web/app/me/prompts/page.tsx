@@ -80,6 +80,7 @@ export default async function MyPromptsPage({ searchParams }: MyPromptsPageProps
           <p className="lede">{dict.myPrompts.heroLede}</p>
           {createdMessage ? <p className="lede">{createdMessage}</p> : null}
           <div className="action-row" style={{ marginTop: 14 }}>
+            {currentUser && <Link className="ghost-action" href="/me/archives">作品归档与投稿</Link>}
             {!currentUser ? (
               <a className="action" href="/login">
                 {dict.common.actions.loginRequired}
@@ -148,9 +149,14 @@ export default async function MyPromptsPage({ searchParams }: MyPromptsPageProps
             </div>
             {promptRecords.length > 0 ? (
               promptRecords.map((row) => (
-                <div className={`table-row${isAdmin ? " admin-row" : ""}`} key={row.id}>
+                <div className={`table-row prompt-list-row${isAdmin ? " admin-row" : ""}`} key={row.id}>
                   <span>
-                    <Link href={`/prompts/${row.id}`}>{row.title}</Link>
+                    <Link className="prompt-list-row-link" href={`/prompts/${row.id}`}>
+                      {row.title}
+                      <span aria-hidden="true" className="prompt-list-row-open">
+                        查看 ↗
+                      </span>
+                    </Link>
                   </span>
                   {isAdmin && <span className="row-author">{row.author}</span>}
                   <span className={`status-badge ${row.status}`}>

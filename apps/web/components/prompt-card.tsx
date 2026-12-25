@@ -9,7 +9,7 @@ import { CopyPromptButton } from "@/components/copy-prompt-button";
 import { HighlightText } from "@/components/highlight-text";
 import type { PromptRecord } from "@/lib/data";
 import type { Dictionary } from "@/lib/i18n";
-import { isSafeImageUrl } from "@/lib/safe-url";
+import { isLocalApiImageUrl, isSafeImageUrl } from "@/lib/safe-url";
 
 const MAX_EXCERPT = 40;
 
@@ -171,6 +171,7 @@ export function PromptCard({ prompt, priority, labels, keyword }: PromptCardProp
                     fill
                     sizes="(max-width: 720px) 25vw, 150px"
                     priority={priority && index < 4}
+                    unoptimized={isLocalApiImageUrl(image.thumbUrl || image.url)}
                     style={{ objectFit: "cover" }}
                   />
                 </button>
@@ -193,6 +194,7 @@ export function PromptCard({ prompt, priority, labels, keyword }: PromptCardProp
                 fill
                 sizes="(max-width: 720px) 50vw, 320px"
                 priority={priority}
+                unoptimized={isLocalApiImageUrl(thumbUrl)}
                 style={{
                   objectFit: "cover",
                   transform: isHovering
@@ -323,6 +325,7 @@ export function PromptCard({ prompt, priority, labels, keyword }: PromptCardProp
               fill
               sizes="90vw"
               quality={90}
+              unoptimized={isLocalApiImageUrl(safeImages[lightboxIndex]?.url || lightboxSrc)}
               style={{ objectFit: "contain" }}
             />
           </div>

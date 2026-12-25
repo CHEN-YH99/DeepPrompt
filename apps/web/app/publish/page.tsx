@@ -163,6 +163,15 @@ export default async function PublishPage({ searchParams }: PublishPageProps) {
             style={{ marginTop: 18 }}
           >
             <PublishFormGuard />
+            <div className="telemetry-card" id="generate-imagora" style={{ marginBottom: 18, scrollMarginTop: 24 }}>
+              <h2 className="card-value">{dict.nav.generate}</h2>
+              <p className="mono-copy">{dict.publish.generateHint}</p>
+              <div className="action-row" style={{ marginTop: 12 }}>
+                <button className="action" name="intent" type="submit" value="generate">
+                  {dict.publish.generateAction}
+                </button>
+              </div>
+            </div>
             <div className="form-split">
               <div className="section" data-unit="FORM / LEFT">
                 <div className="form-stack">
@@ -170,7 +179,7 @@ export default async function PublishPage({ searchParams }: PublishPageProps) {
                     <label className="field-label" htmlFor="title">
                       {dict.publish.title}
                     </label>
-                    <input defaultValue={draft.title ?? ""} id="title" name="title" required />
+                    <input defaultValue={draft.title ?? ""} id="title" name="title" minLength={4} required />
                   </div>
                   <div className="field">
                     <label className="field-label" htmlFor="prompt">
@@ -180,6 +189,7 @@ export default async function PublishPage({ searchParams }: PublishPageProps) {
                       defaultValue={draft.prompt_text ?? ""}
                       id="prompt"
                       name="prompt_text"
+                      minLength={12}
                       required
                     />
                   </div>

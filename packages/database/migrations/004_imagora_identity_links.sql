@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS imagora_identity_links (
+  imagora_user_id VARCHAR(128) PRIMARY KEY,
+  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -638,9 +638,16 @@ export async function fetchAdminPromptRecords(
 
 export async function fetchPromptRecordById(id: string, accessToken?: string) {
   try {
+    const requestInit: RequestInit & { next?: { revalidate: number; tags: string[] } } = accessToken
+      ? {
+          headers: { authorization: `Bearer ${accessToken}` },
+          cache: "no-store"
+        }
+      : {
+          next: { revalidate: 60, tags: ["prompts:detail"] }
+        };
     const response = await fetch(`${apiBaseUrl}/v1/prompts/${id}`, {
-      headers: accessToken ? { authorization: `Bearer ${accessToken}` } : undefined,
-      next: { revalidate: 60, tags: ["prompts:detail"] }
+      ...requestInit
     });
     if (!response.ok) {
       return getStaticPromptById(id);
