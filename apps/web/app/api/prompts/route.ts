@@ -92,7 +92,8 @@ async function persistUploadedFile(file: File, accessToken: string) {
     },
     body: JSON.stringify({
       filename: file.name || "upload.bin",
-      content_type: file.type || "application/octet-stream"
+      content_type: file.type || "image/jpeg",
+      content_length: file.size
     }),
     cache: "no-store"
   });

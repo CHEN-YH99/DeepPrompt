@@ -46,6 +46,7 @@ desktop.ini
 .env.*.local
 .env.production
 .env.staging
+.env.backup*
 *.local
 
 # 项目文档（本地参考，不入库）；保留 README / CLAUDE / 工具 skill 文档

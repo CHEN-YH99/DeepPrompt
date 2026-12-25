@@ -4,6 +4,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import {
+  HeadObjectCommand,
   S3Client,
   PutObjectCommand,
   GetObjectCommand
@@ -203,7 +204,11 @@ const cookieSecure = isProduction;
 // - trust proxy：在 Cloudflare / Nginx 后让 req.ip 走 X-Forwarded-For
 // - helmet：基础安全响应头；CSP 暂关，留给关卡 4 单独打磨
 // - compression：仅对 >1KB 响应启用 gzip，列表 JSON 能省 60%+
-app.set("trust proxy", 1);
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 10) {
+  throw new Error("TRUST_PROXY_HOPS must be an integer between 0 and 10");
+}
+app.set("trust proxy", trustProxyHops);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(compression({ threshold: 1024 }));
 
@@ -284,12 +289,9 @@ app.use((req, res, next) => {
 });
 app.use(cookieParser());
 
-// CSRF：state-changing 请求宽松校验 Origin。
-// - 有 Origin 必须命中白名单（CORS 同源）；
-// - 无 Origin 放行（兼容 curl / sendBeacon / mobile native / 合法 webhook）。
-// telemetry 走 sendBeacon 不带 Origin，整段豁免；关卡 4 上 double-submit token 后可彻底删掉此处的"无 Origin 放行"。
+// Cookie-authenticated mutations require an allowed Origin. Bearer clients remain usable.
 const csrfMutatingMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const csrfExemptPathPrefixes = ["/v1/telemetry", "/v1/internal/imagora"];
+const csrfExemptPathPrefixes = ["/v1/internal/imagora"];
 
 app.use((req, res, next) => {
   if (!csrfMutatingMethods.has(req.method)) {
@@ -302,6 +304,10 @@ app.use((req, res, next) => {
   }
   const origin = req.get("origin");
   if (!origin) {
+    if (req.cookies?.access_token || req.cookies?.refresh_token) {
+      fail(res, 403, "CSRF_ORIGIN_REQUIRED", "Origin is required for cookie-authenticated requests");
+      return;
+    }
     next();
     return;
   }
@@ -313,13 +319,6 @@ app.use((req, res, next) => {
 });
 
 function getClientIp(req: Request): string | null {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0]?.trim() ?? null;
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0] ?? null;
-  }
   return req.ip ?? null;
 }
 
@@ -331,12 +330,22 @@ function setPublicCache(res: Response, seconds: number, swr = seconds * 4) {
 }
 
 const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+const RATE_LIMIT_MAX_BUCKETS = 50_000;
 
 function rateLimit(maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction) => {
     const ip = getClientIp(req) ?? "unknown";
     const key = `rate:${ip}:${req.path}`;
     const now = Date.now();
+    if (rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+      for (const [bucketKey, value] of rateLimitBuckets) {
+        if (now >= value.resetAt) rateLimitBuckets.delete(bucketKey);
+      }
+      if (!rateLimitBuckets.has(key) && rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+        fail(res, 429, "RATE_LIMIT_CAPACITY", "Rate limiter is at capacity, try again shortly");
+        return;
+      }
+    }
     const bucket = rateLimitBuckets.get(key);
     if (!bucket || now >= bucket.resetAt) {
       rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -2762,17 +2771,26 @@ app.post("/v1/uploads/presign", requireAuth, uploadLimiter, async (req, res) => 
     fail(res, 501, "NOT_CONFIGURED", "Cloud storage is not configured on this server");
     return;
   }
-  const body = (req.body ?? {}) as { filename?: string; content_type?: string };
+  const body = (req.body ?? {}) as { filename?: string; content_type?: string; content_length?: number };
   const filename = (body.filename ?? "").trim().replace(/\0/g, "");
   const contentType = (body.content_type ?? "image/jpeg").trim();
+  const contentLength = body.content_length;
+  const extTypes: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
   if (!filename) {
     fail(res, 400, "BAD_REQUEST", "filename is required");
     return;
   }
   const ext = path.extname(filename).toLowerCase();
-  const allowedExts = [".jpg", ".jpeg", ".png", ".webp"];
-  if (!allowedExts.includes(ext)) {
+  if (!Object.hasOwn(extTypes, ext) || extTypes[ext] !== contentType) {
     fail(res, 400, "BAD_REQUEST", "Only jpg, png, webp images are allowed");
+    return;
+  }
+  if (!Number.isSafeInteger(contentLength) || (contentLength ?? 0) < 1 || (contentLength ?? 0) > 10 * 1024 * 1024) {
+    fail(res, 400, "BAD_REQUEST", "Image size must be between 1 byte and 10 MiB");
+    return;
+  }
+  if (!redisClient?.isOpen) {
+    fail(res, 503, "UPLOAD_STATE_UNAVAILABLE", "Upload service is temporarily unavailable");
     return;
   }
   const key = `raw/${crypto.randomUUID()}${ext}`;
@@ -2782,10 +2800,14 @@ app.post("/v1/uploads/presign", requireAuth, uploadLimiter, async (req, res) => 
       new PutObjectCommand({
         Bucket: r2BucketName,
         Key: key,
-        ContentType: contentType
+        ContentType: contentType,
+        ContentLength: contentLength
       }),
       { expiresIn: 600 }
     );
+    await redisClient.set(`upload:pending:${key}`, JSON.stringify({
+      userId: (req as AuthedRequest).user.id, contentType, contentLength
+    }), { EX: 600 });
     const publicUrl = r2PublicUrl ? `${r2PublicUrl}/${key}` : null;
     success(res, { uploadUrl: url, key, publicUrl, expiresIn: 600 });
   } catch (error) {
@@ -2794,14 +2816,35 @@ app.post("/v1/uploads/presign", requireAuth, uploadLimiter, async (req, res) => 
   }
 });
 
-app.post("/v1/uploads/confirm/:key", requireAuth, async (req, res) => {
+app.post("/v1/uploads/confirm/:key", requireAuth, uploadLimiter, async (req, res) => {
   const key = req.params.key;
-  if (!key || !key.startsWith("raw/")) {
+  if (!key || !/^raw\/[0-9a-f-]{36}\.(?:jpg|jpeg|png|webp)$/i.test(key)) {
     fail(res, 400, "BAD_REQUEST", "Invalid upload key");
     return;
   }
   if (!s3Client) {
     fail(res, 501, "NOT_CONFIGURED", "Cloud storage is not configured");
+    return;
+  }
+
+  if (!redisClient?.isOpen) {
+    fail(res, 503, "UPLOAD_STATE_UNAVAILABLE", "Upload service is temporarily unavailable");
+    return;
+  }
+  let pendingRaw: string | null;
+  try {
+    pendingRaw = await redisClient.get(`upload:pending:${key}`);
+  } catch {
+    fail(res, 503, "UPLOAD_STATE_UNAVAILABLE", "Upload service is temporarily unavailable");
+    return;
+  }
+  if (!pendingRaw) {
+    fail(res, 404, "UPLOAD_NOT_FOUND", "Upload is missing or expired");
+    return;
+  }
+  const pending = JSON.parse(pendingRaw) as { userId: string; contentType: string; contentLength: number };
+  if (pending.userId !== (req as AuthedRequest).user.id) {
+    fail(res, 403, "UPLOAD_FORBIDDEN", "Upload belongs to another user");
     return;
   }
 
@@ -2812,22 +2855,40 @@ app.post("/v1/uploads/confirm/:key", requireAuth, async (req, res) => {
   let fileSize = 0;
 
   try {
+    const head = await s3Client.send(new HeadObjectCommand({ Bucket: r2BucketName, Key: key }));
+    if (typeof head.ContentLength !== "number" || head.ContentLength !== pending.contentLength ||
+        head.ContentLength > 10 * 1024 * 1024 ||
+        head.ContentType !== pending.contentType) {
+      fail(res, 400, "INVALID_UPLOAD", "Uploaded image does not match its signed metadata");
+      return;
+    }
     const getRes = await s3Client.send(
       new GetObjectCommand({ Bucket: r2BucketName, Key: key })
     );
     const chunks: Buffer[] = [];
     const stream = getRes.Body as NodeJS.ReadableStream;
+    let receivedBytes = 0;
     for await (const chunk of stream) {
-      chunks.push(Buffer.from(chunk as Uint8Array));
+      const part = Buffer.from(chunk as Uint8Array);
+      receivedBytes += part.length;
+      if (receivedBytes > 10 * 1024 * 1024) throw new Error("UPLOAD_TOO_LARGE");
+      chunks.push(part);
     }
     const buffer = Buffer.concat(chunks);
     fileSize = buffer.length;
+    if (fileSize !== pending.contentLength) throw new Error("UPLOAD_SIZE_MISMATCH");
 
-    const metadata = await sharp(buffer).metadata();
+    const metadata = await sharp(buffer, { limitInputPixels: 40_000_000 }).metadata();
+    const imageExt = path.extname(key).toLowerCase();
+    const expectedType = imageExt === ".png" ? "image/png" : imageExt === ".webp" ? "image/webp" : "image/jpeg";
+    const actualType = metadata.format === "jpeg" ? "image/jpeg" : `image/${metadata.format}`;
+    if (actualType !== expectedType) {
+      throw new Error("UPLOAD_TYPE_MISMATCH");
+    }
     width = metadata.width ?? 0;
     height = metadata.height ?? 0;
 
-    const thumbBuffer = await sharp(buffer)
+    const thumbBuffer = await sharp(buffer, { limitInputPixels: 40_000_000 })
       .resize({ width: 480, withoutEnlargement: true })
       .webp({ quality: 80 })
       .toBuffer();
@@ -2843,8 +2904,11 @@ app.post("/v1/uploads/confirm/:key", requireAuth, async (req, res) => {
       })
     );
     thumbUrl = r2PublicUrl ? `${r2PublicUrl}/${thumbKey}` : null;
+    await redisClient.del(`upload:pending:${key}`);
   } catch (err) {
-    console.error("[api] confirm thumbnail generation failed:", err);
+    console.error("[api] confirm upload processing failed:", err);
+    fail(res, 400, "INVALID_UPLOAD", "Uploaded file could not be validated as an image");
+    return;
   }
 
   success(res, { key, url: publicUrl, thumbUrl, width, height, fileSize });
@@ -2859,8 +2923,7 @@ registerImagoraBridgeRoutes(app, pgClient, {
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
   logError(req, "unhandled_exception", error);
   const reqId = (req as Request & { reqId?: string }).reqId ?? "-";
-  const debugErrors = process.env.DEBUG_ERRORS === "true";
-  const exposeRealError = !isProduction || debugErrors;
+  const exposeRealError = !isProduction;
   const body: ApiError = {
     error: {
       code: "INTERNAL_ERROR",

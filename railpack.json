@@ -2,18 +2,18 @@
   "$schema": "https://schema.railpack.com",
   "provider": "node",
   "packages": {
-    "node": "20"
+    "node": "24"
   },
   "steps": {
     "install": {
       "commands": [
-        "npm ci"
+        "pnpm install --frozen-lockfile"
       ]
     },
     "build": {
       "inputs": [{ "step": "install" }],
       "commands": [
-        "npm run build --workspace @deepprompt/api"
+        "pnpm --filter @deepprompt/api run build"
       ]
     }
   },

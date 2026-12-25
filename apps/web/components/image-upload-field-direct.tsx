@@ -75,7 +75,8 @@ async function uploadToR2(file: File): Promise<UploadedImage> {
     },
     body: JSON.stringify({
       filename: file.name || "upload.bin",
-      content_type: file.type || "application/octet-stream"
+      content_type: file.type || "image/jpeg",
+      content_length: file.size
     }),
     credentials: "include"
   });
@@ -90,14 +91,13 @@ async function uploadToR2(file: File): Promise<UploadedImage> {
     data?: { uploadUrl?: string; key?: string; publicUrl?: string };
   };
 
-  console.log("[uploadToR2] presign response", presignJson);
 
   const uploadUrl = presignJson.data?.uploadUrl;
   const key = presignJson.data?.key;
   const publicUrl = presignJson.data?.publicUrl;
 
   if (!uploadUrl || !key || !publicUrl) {
-    console.error("[uploadToR2] missing fields", presignJson);
+    console.error("[uploadToR2] missing required presign fields");
     throw new Error("预签名响应缺少必要字段");
   }
 
