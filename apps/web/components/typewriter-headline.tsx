@@ -9,50 +9,18 @@ const DURATION_MS = 1000;
 const START_DELAY_MS = 200;
 
 function typewrite(headline: HTMLElement) {
-  if (headline.dataset.typewriter === "done") return;
-  headline.dataset.typewriter = "done";
-
-  const textNodes: Text[] = [];
-  const walker = document.createTreeWalker(headline, NodeFilter.SHOW_TEXT);
-  let node = walker.nextNode();
-  while (node) {
-    if ((node as Text).nodeValue && (node as Text).nodeValue!.length > 0) {
-      textNodes.push(node as Text);
-    }
-    node = walker.nextNode();
-  }
-
-  const totalChars = textNodes.reduce(
-    (sum, t) => sum + [...(t.nodeValue ?? "")].length,
-    0
-  );
+  const totalChars = [...(headline.textContent ?? "")].length;
   if (totalChars === 0) return;
 
-  const delayPerChar = DURATION_MS / totalChars;
-  let charIndex = 0;
-
-  for (const textNode of textNodes) {
-    const chars = [...(textNode.nodeValue ?? "")];
-    const fragment = document.createDocumentFragment();
-    for (const ch of chars) {
-      if (ch === " " || ch === "\n") {
-        fragment.appendChild(document.createTextNode(ch));
-        charIndex++;
-        continue;
-      }
-      const span = document.createElement("span");
-      span.className = "typewriter-char";
-      span.textContent = ch;
-      span.style.animationDelay = `${START_DELAY_MS + charIndex * delayPerChar}ms`;
-      fragment.appendChild(span);
-      charIndex++;
+  // 流式页面可能还未 hydration：只播放视觉动画，不改写 React 管理的节点或属性。
+  return headline.animate(
+    [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)" }],
+    {
+      duration: DURATION_MS,
+      delay: START_DELAY_MS,
+      easing: `steps(${totalChars}, end)`,
+      fill: "backwards"
     }
-    textNode.replaceWith(fragment);
-  }
-
-  headline.style.setProperty(
-    "--typewriter-finish-ms",
-    `${START_DELAY_MS + DURATION_MS}ms`
   );
 }
 
@@ -60,16 +28,17 @@ export function TypewriterHeadline() {
   const pathname = usePathname();
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     let cancelled = false;
     let rafId = 0;
+    let animation: Animation | undefined;
 
     function run() {
       if (cancelled) return;
       const el = document.querySelector<HTMLElement>(SELECTOR);
       if (el) {
-        typewrite(el);
+        animation = typewrite(el);
         return;
       }
       rafId = window.requestAnimationFrame(run);
@@ -80,6 +49,7 @@ export function TypewriterHeadline() {
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
+      animation?.cancel();
     };
   }, [pathname]);
 

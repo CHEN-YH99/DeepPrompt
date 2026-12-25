@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS users (
   phone VARCHAR(20) UNIQUE,
   nickname VARCHAR(64) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
+  local_password_set BOOLEAN NOT NULL DEFAULT TRUE,
+  auth_token_version INTEGER NOT NULL DEFAULT 0,
   avatar_url TEXT,
   bio TEXT,
   social_links JSONB NOT NULL DEFAULT '{}',
@@ -238,6 +240,29 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions (user_id, expires_at DESC);
+
+CREATE TABLE IF NOT EXISTS imagora_identity_links (
+  imagora_user_id VARCHAR(128) PRIMARY KEY,
+  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  imagora_email VARCHAR(320),
+  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS imagora_link_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  token_hash VARCHAR(64) NOT NULL UNIQUE,
+  imagora_user_id VARCHAR(128) NOT NULL,
+  imagora_email VARCHAR(320),
+  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_imagora_link_transactions_active
+  ON imagora_link_transactions (token_hash, expires_at)
+  WHERE consumed_at IS NULL;
 
 -- cover_url 物化 trigger：prompt_images 变更时自动同步 prompts.cover_url / cover_thumb_url
 CREATE OR REPLACE FUNCTION sync_prompt_cover_url()

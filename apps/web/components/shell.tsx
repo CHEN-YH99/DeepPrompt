@@ -16,8 +16,8 @@ export async function Shell({ children }: ShellProps) {
     { href: "/", label: dict.nav.home },
     { href: "/search", label: dict.nav.search },
     { href: "/models", label: dict.nav.models },
-    { href: "/publish", label: dict.nav.publish },
-    { href: "/me/prompts", label: dict.nav.myPrompts }
+    { href: "/publish#generate-imagora", label: dict.nav.generate },
+    { href: "/publish", label: dict.nav.publish }
   ];
 
   const cookieStore = await cookies();

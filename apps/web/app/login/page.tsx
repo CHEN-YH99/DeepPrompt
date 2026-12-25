@@ -1,75 +1,41 @@
-import { LoginForm } from "@/components/login-form";
-import { SectionHeader } from "@/components/section-header";
-import { getDictionary } from "@/lib/i18n";
-import "../captcha.css";
-
 type LoginPageProps = {
-  searchParams?: Promise<{
-    error?: string;
-    registered?: string;
-    email?: string;
-    retry_after?: string;
-  }>;
+  searchParams?: Promise<{ error?: string; registered?: string }>;
 };
 
-// 登录页消息分类：
-// - success：注册成功跳回登录提示
-// - error：所有失败原因（凭证错、验证码、API 不可达、账号锁定）
-// 之前用 message.includes("错误") 判断，i18n 一翻就翻车，所以现在直接由后端语义决定。
-type LoginMessage = { kind: "success" | "error"; text: string } | null;
-
 export default async function LoginPage({ searchParams }: LoginPageProps) {
-  const dict = getDictionary();
-
-  function getLoginMessage(sp?: { error?: string; registered?: string; retry_after?: string }): LoginMessage {
-    if (sp?.registered === "1") return { kind: "success", text: dict.login.msgRegistered };
-    if (sp?.error === "invalid_credentials") return { kind: "error", text: dict.login.msgInvalid };
-    if (sp?.error === "captcha_required") return { kind: "error", text: dict.login.captchaHint };
-    if (sp?.error === "api_unreachable") return { kind: "error", text: dict.login.msgApiUnreachable };
-    if (sp?.error === "account_locked") {
-      const seconds = Number(sp.retry_after ?? "0");
-      const minutes = seconds > 0 ? Math.ceil(seconds / 60) : null;
-      return {
-        kind: "error",
-        text: minutes
-          ? `${dict.login.msgAccountLocked}（约 ${minutes} 分钟）`
-          : dict.login.msgAccountLocked
-      };
-    }
-    return null;
-  }
-
-  const resolvedSearchParams = searchParams ? await searchParams : undefined;
-  const message = getLoginMessage(resolvedSearchParams);
-  const presetAccount = resolvedSearchParams?.email ?? "";
+  const params = searchParams ? await searchParams : undefined;
+  const message = params?.error === "sso_config"
+    ? "Imagora 登录尚未完成环境配置，请检查 SSO 配置后重试。"
+    : params?.error === "sso_state"
+      ? "登录授权校验失败，请重新开始。"
+      : params?.error === "sso_unavailable"
+        ? "Imagora 登录服务暂时无法连接，请稍后重试。"
+        : params?.error === "sso_failed"
+          ? "Imagora 登录失败或授权已过期，请重新开始。"
+          : params?.error === "sso_expired"
+            ? "账号绑定授权已过期，请重新登录。"
+            : params?.registered === "1"
+              ? "账号已创建，请使用 Imagora 账号登录。"
+              : "";
 
   return (
     <main className="shell">
       <section className="page-grid two-col">
         <div className="section" data-unit="UNIT / AUTH-01">
-          <div className="eyebrow">{dict.login.heroKicker}</div>
-          <h1 className="headline">
-            {dict.login.heroTitleLine1}
-            <br />
-            {dict.login.heroTitleLine2}
-            <br />
-            {dict.login.heroTitleLine3}
-          </h1>
-          <p className="lede">{dict.login.heroLede}</p>
-          <div className="ascii-rule">{dict.login.asciiRule}</div>
+          <div className="eyebrow">IDENTITY / IMAGORA</div>
+          <h1 className="headline">用 Imagora 账号进入 DeepPrompt</h1>
+          <p className="lede">登录与注册统一由 Imagora 完成。DeepPrompt 会继续保留自己的作品、积分和管理员权限。</p>
+          <div className="ascii-rule">ONE ACCOUNT / SEPARATE ROLES</div>
         </div>
         <div className="section" data-unit="UNIT / AUTH-02">
-          <SectionHeader
-            eyebrow={dict.login.formEyebrow}
-            title={dict.login.formTitle}
-            copy={dict.login.formCopy}
-          />
-          <LoginForm
-            commonLabels={dict.common}
-            labels={dict.login}
-            message={message}
-            presetAccount={presetAccount}
-          />
+          <div className="eyebrow">SECURE SIGN-IN</div>
+          <h2 className="section-title">继续到 Imagora</h2>
+          {message ? <p role="alert" className="field-error" style={{ marginTop: 16 }}>{message}</p> : null}
+          <p className="lede" style={{ marginTop: 12 }}>首次绑定旧账号时，需要验证一次 DeepPrompt 原密码；已有手机号账号也可以显式绑定。</p>
+          <div className="action-row" style={{ marginTop: 24 }}>
+            <a className="action" href="/auth/imagora/start?mode=login">Imagora 登录</a>
+            <a className="ghost-action" href="/auth/imagora/start?mode=register">创建 Imagora 账号</a>
+          </div>
         </div>
       </section>
     </main>

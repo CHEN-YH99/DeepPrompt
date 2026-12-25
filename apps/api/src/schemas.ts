@@ -37,8 +37,8 @@ export const publishPromptSchema = z.object({
 export const telemetrySchema = z.object({
   name: z.string().min(1).max(96),
   route: z.string().max(255).optional(),
-  payload: z.unknown().refine(
-    (val) => JSON.stringify(val).length <= 8192,
+  payload: z.unknown().optional().refine(
+    (val) => val === undefined || JSON.stringify(val).length <= 8192,
     "Payload too large (max 8KB)"
   )
 });

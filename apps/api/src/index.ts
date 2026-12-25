@@ -37,6 +37,9 @@ import type {
 } from "@deepprompt/types";
 import { Pool } from "pg";
 import { createClient, type RedisClientType } from "redis";
+import { registerImagoraBridgeRoutes } from "./imagora-bridge.js";
+import { registerImagoraSsoRoutes } from "./imagora-sso.js";
+import { updateLocalPassword } from "./account-security.js";
 import { loginSchema, registerSchema, telemetrySchema } from "./schemas.js";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -44,6 +47,12 @@ const currentDir = path.dirname(currentFile);
 const rootEnvPath = path.resolve(currentDir, "../../../.env");
 
 dotenv.config({ path: rootEnvPath });
+
+const deeppromptAuthMode = (process.env.DEEPPROMPT_AUTH_MODE ?? "imagora").trim().toLowerCase();
+if (deeppromptAuthMode !== "imagora" && deeppromptAuthMode !== "legacy") {
+  throw new Error("DEEPPROMPT_AUTH_MODE must be imagora or legacy");
+}
+const legacyCredentialAuthEnabled = deeppromptAuthMode === "legacy";
 
 type StoredAuthUser = AuthUser & {
   password_hash: string;
@@ -54,6 +63,7 @@ type AuthTokenPayload = {
   sub: string;
   role: AuthUser["role"];
   tokenType: "access" | "refresh";
+  authTokenVersion: number;
 };
 
 type AuthedRequest = Request & {
@@ -264,7 +274,14 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"]
   })
 );
-app.use(express.json({ limit: "256kb" }));
+const defaultJsonParser = express.json({ limit: "256kb" });
+app.use((req, res, next) => {
+  if (req.path === "/v1/internal/imagora/ingest-image") {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 app.use(cookieParser());
 
 // CSRF：state-changing 请求宽松校验 Origin。
@@ -272,7 +289,7 @@ app.use(cookieParser());
 // - 无 Origin 放行（兼容 curl / sendBeacon / mobile native / 合法 webhook）。
 // telemetry 走 sendBeacon 不带 Origin，整段豁免；关卡 4 上 double-submit token 后可彻底删掉此处的"无 Origin 放行"。
 const csrfMutatingMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const csrfExemptPathPrefixes = ["/v1/telemetry"];
+const csrfExemptPathPrefixes = ["/v1/telemetry", "/v1/internal/imagora"];
 
 app.use((req, res, next) => {
   if (!csrfMutatingMethods.has(req.method)) {
@@ -377,6 +394,14 @@ function success<T>(res: Response, data: T, meta?: Record<string, unknown>) {
   res.json(body);
 }
 
+function requireLegacyCredentialAuth(_req: Request, res: Response, next: NextFunction): void {
+  if (legacyCredentialAuthEnabled) {
+    next();
+    return;
+  }
+  fail(res, 410, "IMAGORA_AUTH_REQUIRED", "Use Imagora to sign in or create an account");
+}
+
 function parsePagination(query: { page?: unknown; pageSize?: unknown }) {
   const page = Math.max(1, parseInt(String(query.page ?? "1"), 10) || 1);
   const pageSize = Math.min(100, Math.max(1, parseInt(String(query.pageSize ?? "10"), 10) || 10));
@@ -434,7 +459,8 @@ function signAccessToken(user: AuthUser) {
     {
       sub: user.id,
       role: user.role,
-      tokenType: "access"
+      tokenType: "access",
+      authTokenVersion: user.auth_token_version ?? 0
     } satisfies AuthTokenPayload,
     jwtSecret,
     { expiresIn: accessTokenExpiresInSeconds }
@@ -446,7 +472,8 @@ function signRefreshToken(user: AuthUser) {
     {
       sub: user.id,
       role: user.role,
-      tokenType: "refresh"
+      tokenType: "refresh",
+      authTokenVersion: user.auth_token_version ?? 0
     } satisfies AuthTokenPayload,
     jwtRefreshSecret,
     { expiresIn: refreshTokenExpiresInSeconds }
@@ -654,10 +681,21 @@ async function readRotationCache(oldHash: string): Promise<RotationCacheValue | 
 }
 
 async function revokeAllUserSessions(userId: string): Promise<number> {
-  const result = await pgClient.query<{ id: string }>(
+  const result = await pgClient.query<{ refresh_token_hash: string }>(
     `UPDATE auth_sessions SET revoked_at = NOW()
      WHERE user_id = $1 AND revoked_at IS NULL
-     RETURNING id`,
+     RETURNING refresh_token_hash`,
+    [userId]
+  );
+  if (redisClient && result.rows.length > 0) {
+    const keys = result.rows.flatMap(({ refresh_token_hash }) => [
+      `user:session:${refresh_token_hash}`,
+      `auth:rotate:${refresh_token_hash}`
+    ]);
+    await redisClient.del(keys).catch(() => undefined);
+  }
+  await pgClient.query(
+    "UPDATE users SET auth_token_version = auth_token_version + 1, updated_at = NOW() WHERE id = $1",
     [userId]
   );
   return result.rowCount ?? 0;
@@ -679,14 +717,16 @@ async function readUserByToken(token: string) {
 
   const result = await pgClient.query<AuthUser>(
     `
-    SELECT id, email, phone, nickname, role, points
+    SELECT id, email, phone, nickname, role, points, local_password_set, auth_token_version
     FROM users
     WHERE id = $1 AND is_active = TRUE
     `,
     [payload.sub]
   );
 
-  return result.rows[0] ?? null;
+  const user = result.rows[0];
+  if (!user || user.auth_token_version !== payload.authTokenVersion) return null;
+  return user;
 }
 
 async function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -948,7 +988,7 @@ app.get("/ready", async (_req, res) => {
   }
 });
 
-app.post("/v1/auth/register", validate(registerSchema), async (req, res) => {
+app.post("/v1/auth/register", requireLegacyCredentialAuth, validate(registerSchema), async (req, res) => {
   const body = (req.body ?? {}) as RegisterRequest & { invite_code?: string };
   const password = body.password;
   const nickname = body.nickname?.trim() || generateNickname();
@@ -1068,7 +1108,7 @@ app.get("/v1/auth/register", (_req, res) => {
   fail(res, 405, "METHOD_NOT_ALLOWED", "Use POST /v1/auth/register");
 });
 
-app.post("/v1/auth/login", validate(loginSchema), async (req, res) => {
+app.post("/v1/auth/login", requireLegacyCredentialAuth, validate(loginSchema), async (req, res) => {
   const { account, password, captcha_token: captchaToken } = req.body as {
     account?: string;
     password?: string;
@@ -1102,7 +1142,7 @@ app.post("/v1/auth/login", validate(loginSchema), async (req, res) => {
 
   const result = await pgClient.query<StoredAuthUser>(
     `
-    SELECT id, email, phone, nickname, role, points, password_hash, is_active
+    SELECT id, email, phone, nickname, role, points, password_hash, is_active, auth_token_version
     FROM users
     WHERE email = $1 OR phone = $2
     LIMIT 1
@@ -1134,8 +1174,9 @@ app.post("/v1/auth/login", validate(loginSchema), async (req, res) => {
     points: row.points
   };
 
-  const accessToken = signAccessToken(user);
-  const refreshToken = signRefreshToken(user);
+  const sessionUser = { ...user, auth_token_version: row.auth_token_version ?? 0 };
+  const accessToken = signAccessToken(sessionUser);
+  const refreshToken = signRefreshToken(sessionUser);
   const { expiresAt } = await saveSession(user.id, refreshToken, req);
 
   await pgClient.query("UPDATE users SET last_login_at = NOW() WHERE id = $1", [user.id]);
@@ -1252,7 +1293,7 @@ app.post("/v1/auth/refresh", async (req, res) => {
   // 路径 B：会话有效 — 执行轮换
   const userResult = await pgClient.query<AuthUser>(
     `
-    SELECT id, email, phone, nickname, role, points
+    SELECT id, email, phone, nickname, role, points, auth_token_version
     FROM users
     WHERE id = $1 AND is_active = TRUE
     `,
@@ -1336,6 +1377,82 @@ app.post("/v1/auth/logout", async (req, res) => {
 
 app.get("/v1/auth/me", requireAuth, async (req, res) => {
   success(res, (req as AuthedRequest).user);
+});
+
+app.post("/v1/auth/password", requireAuth, async (req, res) => {
+  const body = (req.body ?? {}) as { current_password?: unknown; new_password?: unknown };
+  const currentPassword = typeof body.current_password === "string" ? body.current_password : "";
+  const newPassword = typeof body.new_password === "string" ? body.new_password : "";
+  if (newPassword.length > 128) {
+    fail(res, 400, "BAD_REQUEST", "Password must be at most 128 characters");
+    return;
+  }
+  const passwordError = validatePasswordStrength(newPassword);
+  if (passwordError) {
+    fail(res, 400, "WEAK_PASSWORD", passwordError);
+    return;
+  }
+  const user = (req as AuthedRequest).user;
+  const result = await updateLocalPassword(pgClient, user.id, currentPassword, newPassword);
+  if (result.status === "current_password_required") {
+    fail(res, 400, "CURRENT_PASSWORD_REQUIRED", "Enter your current DeepPrompt password");
+    return;
+  }
+  if (result.status === "invalid_current_password") {
+    fail(res, 401, "INVALID_CREDENTIALS", "Current DeepPrompt password is incorrect");
+    return;
+  }
+  if (result.status === "same_password") {
+    fail(res, 400, "PASSWORD_UNCHANGED", "Choose a password different from the current one");
+    return;
+  }
+  if (result.status === "user_not_found") {
+    fail(res, 401, "UNAUTHORIZED", "User not found");
+    return;
+  }
+  if (result.status !== "updated") {
+    fail(res, 400, "PASSWORD_UPDATE_FAILED", "Password update failed");
+    return;
+  }
+  if (redisClient && result.revokedRefreshHashes.length > 0) {
+    const keys = result.revokedRefreshHashes.flatMap((hash) => [`user:session:${hash}`, `auth:rotate:${hash}`]);
+    await redisClient.del(keys).catch(() => undefined);
+  }
+  const sessionUser = { ...user, auth_token_version: result.authTokenVersion };
+  const accessToken = signAccessToken(sessionUser);
+  const refreshToken = signRefreshToken(sessionUser);
+  const { expiresAt } = await saveSession(user.id, refreshToken, req);
+  res.cookie("refresh_token", refreshToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: cookieSecure,
+    expires: expiresAt
+  });
+  success(res, {
+    password_changed: true,
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_in: accessTokenExpiresInSeconds
+  });
+});
+
+registerImagoraSsoRoutes(app, {
+  pgClient,
+  jwtSecret,
+  accessTokenExpiresInSeconds,
+  cookieSecure,
+  checkAccountLock,
+  recordLoginFailure,
+  clearLoginFailures,
+  revokeAllUserSessions,
+  requireAuth,
+  viewer: (req) => (req as AuthedRequest).user,
+  signAccessToken,
+  signRefreshToken,
+  saveSession,
+  generateNickname,
+  success,
+  fail
 });
 
 app.get("/v1/models", async (req, res) => {
@@ -1929,7 +2046,7 @@ app.post("/v1/prompts", requireAuth, async (req, res) => {
     return;
   }
 
-  if (images.length === 0) {
+  if (status !== "draft" && images.length === 0) {
     fail(res, 400, "BAD_REQUEST", "At least one image URL is required");
     return;
   }
@@ -2731,6 +2848,12 @@ app.post("/v1/uploads/confirm/:key", requireAuth, async (req, res) => {
   }
 
   success(res, { key, url: publicUrl, thumbUrl, width, height, fileSize });
+});
+
+registerImagoraBridgeRoutes(app, pgClient, {
+  onImagesChanged: invalidatePromptListCache,
+  requireAuth,
+  viewer: (req) => (req as AuthedRequest).user
 });
 
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {

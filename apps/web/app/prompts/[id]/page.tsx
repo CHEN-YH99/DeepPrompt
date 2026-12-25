@@ -13,6 +13,7 @@ import {
   fetchRelatedPromptRecords
 } from "@/lib/data";
 import { applyVars, getDictionary } from "@/lib/i18n";
+import { buildImagoraGenerateUrl } from "@/lib/imagora";
 
 type PromptDetailPageProps = {
   params: Promise<{
@@ -88,6 +89,11 @@ export default async function PromptDetailPage({ params, searchParams }: PromptD
   };
 
   const createdMessage = resolvedSearchParams?.created === "1" ? dict.detail.createdNotice : "";
+  const imagoraGenerateHref = buildImagoraGenerateUrl({
+    promptId: prompt.id,
+    promptText: prompt.promptText,
+    paramsRecord: prompt.paramsRecord
+  });
 
   const structuredData = {
     "@context": "https://schema.org",
@@ -142,6 +148,14 @@ export default async function PromptDetailPage({ params, searchParams }: PromptD
             promptText={prompt.promptText}
           />
           <div className="action-row" style={{ marginTop: 10 }}>
+            <a
+              className="action"
+              href={imagoraGenerateHref}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              {dict.detail.actionGenerateInImagora}
+            </a>
             {promptModels[0] ? (
               <Link className="ghost-action" href={`/models/${promptModels[0].id}`}>
                 {dict.detail.actionOpenModelZone}

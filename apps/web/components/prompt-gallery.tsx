@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useMemo, useState } from "react";
 
-import { isSafeImageUrl } from "@/lib/safe-url";
+import { isLocalApiImageUrl, isSafeImageUrl } from "@/lib/safe-url";
 
 type PromptGalleryImage = {
   url: string;
@@ -36,6 +36,7 @@ export function PromptGallery({ title, images }: PromptGalleryProps) {
           fill
           sizes="(max-width: 720px) 100vw, 720px"
           priority
+          unoptimized={isLocalApiImageUrl(activeImage.url)}
           style={{ objectFit: "cover" }}
         />
       </div>
@@ -54,6 +55,7 @@ export function PromptGallery({ title, images }: PromptGalleryProps) {
                 src={image.thumbUrl ?? image.url}
                 fill
                 sizes="100px"
+                unoptimized={isLocalApiImageUrl(image.thumbUrl ?? image.url)}
                 style={{ objectFit: "cover" }}
               />
             </button>

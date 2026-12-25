@@ -9,7 +9,7 @@ DeepPrompt 是一个面向 AI 生图 Prompt 的发现、发布、审核与复用
 - Prompt 发现链路：支持首页推荐、搜索筛选、模型筛选、标签筛选、详情页、相关推荐。
 - Prompt 发布链路：登录用户可发布 Prompt，支持草稿、待审核、管理员/审核员直发。
 - 模型注册表：模型参数 schema 存在数据库，前端发布表单可根据模型动态渲染参数。
-- 认证体系：邮箱/手机号注册登录、bcrypt 密码哈希、JWT access token + refresh token、HttpOnly Cookie。
+- 认证体系：Imagora 统一登录注册、授权码 + PKCE、旧账号显式绑定；DeepPrompt 保留独立角色、JWT 会话与 HttpOnly Cookie。
 - 会话安全：refresh token rotation、30 秒合法重放宽限、异常重放撤销会话、Redis 登录失败锁定。
 - 内容审核：Prompt 状态机、管理员/审核员审核队列、审核动作审计日志。
 - 用户互动：复制、点赞、收藏，点赞/收藏使用唯一索引保证幂等。
@@ -170,6 +170,37 @@ TURNSTILE_DISABLED=true
 
 ```powershell
 node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+```
+
+### Imagora 统一登录配置
+
+DeepPrompt 的登录、注册入口会跳到 Imagora。首次返回时，可以验证原 DeepPrompt 邮箱/手机号和密码来绑定旧账号，也可以创建新的 DeepPrompt 资料。绑定保留原用户 ID、作品、积分和角色；同名邮箱不会自动合并，Imagora 管理员也不会自动获得 DeepPrompt 管理权限。
+
+以下以 DeepPrompt Web `http://localhost:3001`、API `http://localhost:3010`，Imagora Web `http://127.0.0.1:3100`、API `http://127.0.0.1:4100` 为例。若使用默认 Web 端口 `3000`，将两边回调地址同时改为 `3000`。浏览器访问的域名和端口必须与回调一致，`localhost` 和 `127.0.0.1` 不能混用。
+
+| 配置位置 | 必填配置 |
+| --- | --- |
+| DeepPrompt 根目录 `.env`（API） | `DEEPPROMPT_AUTH_MODE=imagora`、`IMAGORA_SSO_CLIENT_ID=deepprompt`、`IMAGORA_SSO_CLIENT_SECRET`、`IMAGORA_SSO_TOKEN_URL=http://127.0.0.1:4100/api/internal/sso/token`、`IMAGORA_SSO_REDIRECT_URI=http://localhost:3001/api/auth/imagora/callback` |
+| DeepPrompt `apps/web/.env.local`（Web） | `NEXT_PUBLIC_API_BASE_URL=http://localhost:3010`、`IMAGORA_SSO_CLIENT_ID=deepprompt`、`IMAGORA_SSO_AUTHORIZE_URL=http://127.0.0.1:4100/api/sso/authorize`、`IMAGORA_SSO_REDIRECT_URI=http://localhost:3001/api/auth/imagora/callback` |
+| Imagora 根目录 `.env`（API） | `WEB_ORIGIN=http://127.0.0.1:3100`、`IMAGORA_SSO_CLIENT_ID=deepprompt`、`IMAGORA_SSO_CLIENT_SECRET`、`IMAGORA_SSO_CALLBACK_URL=http://localhost:3001/api/auth/imagora/callback`、`SESSION_COOKIE_SAMESITE=Lax` |
+
+两边 API 的 `IMAGORA_SSO_CLIENT_SECRET` 必须是同一份至少 32 字符的随机密钥；示例里的 `replace-with-...` 占位值不能直接使用。不要将密钥放进 `NEXT_PUBLIC_*` 变量。通过 workspace 启动的 Next.js 从 `apps/web` 加载环境文件，不会自动读取项目根目录的 `.env`。
+
+启用前应用 `packages/database/migrations/004_imagora_identity_links.sql`；项目现有 `npm run db:init` 会执行该迁移。它只新增身份映射表，不修改原账号角色和业务数据。修改配置后需重启两边 API 和 Web。
+
+生产环境的浏览器跳转地址必须使用 HTTPS，Imagora 应设置 `SESSION_COOKIE_SECURE=true`，并使用 Redis 保存一次性授权码。两边会话分别维护，退出当前项目不会自动注销另一项目。
+
+本地使用上述端口启动（每条服务命令放在独立终端）：
+
+```powershell
+# DeepPrompt 仓库
+npm run dev:api
+npm run dev --workspace @deepprompt/web -- --port 3001
+
+# Imagora 仓库
+npm run dev:api
+npm run dev:web
+npm run dev:worker
 ```
 
 ### 4. 启动基础设施

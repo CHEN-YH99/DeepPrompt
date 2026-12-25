@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
 import type { CreatePromptInput } from "@deepprompt/types";
+import { buildImagoraGenerateUrl } from "../../../lib/imagora";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3010";
 
@@ -196,7 +197,7 @@ export async function POST(request: NextRequest) {
 
   const intent = formData.get("intent");
   let status: "draft" | "approved" | "pending";
-  if (intent === "draft") {
+  if (intent === "draft" || intent === "generate") {
     status = "draft";
   } else {
     let isPrivileged = false;
@@ -215,7 +216,8 @@ export async function POST(request: NextRequest) {
     status = isPrivileged ? "approved" : "pending";
   }
 
-  if (title.length < 4 || promptText.length < 12 || !modelId || (!imageUrl && uploadedFiles.length === 0 && (!preUploadedImages || preUploadedImages.length === 0))) {
+  const hasImages = Boolean(imageUrl || uploadedFiles.length || preUploadedImages?.length);
+  if (title.length < 4 || promptText.length < 12 || !modelId || (status !== "draft" && !hasImages)) {
     return redirectWithError(request, "invalid_prompt_payload", undefined, formData);
   }
 
@@ -297,6 +299,9 @@ export async function POST(request: NextRequest) {
     data?: { id?: string };
   };
   const createdPromptId = json.data?.id;
+  if (!createdPromptId) {
+    return redirectWithError(request, "publish_failed", undefined, formData);
+  }
 
   // 让所有依赖 prompts 列表/详情/搜索/我的页面的 RSC 缓存立即失效，
   // 这样发布完成的跳转目标页能直接呈现最新数据，无需用户手动刷新。
@@ -313,7 +318,20 @@ export async function POST(request: NextRequest) {
     revalidatePath(`/prompts/${createdPromptId}`);
   }
 
-  if (createdPromptId && status !== "draft") {
+  if (intent === "generate") {
+    const generateResponse = NextResponse.redirect(
+      buildImagoraGenerateUrl({
+        promptId: createdPromptId,
+        promptText,
+        paramsRecord: payload.params_json
+      }),
+      { status: 303 }
+    );
+    generateResponse.cookies.delete({ name: PUBLISH_DRAFT_COOKIE, path: "/publish" });
+    return generateResponse;
+  }
+
+  if (status !== "draft") {
     const successResponse = NextResponse.redirect(
       new URL(`/prompts/${createdPromptId}?created=1`, request.url),
       { status: 303 }

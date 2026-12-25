@@ -1,0 +1,15 @@
+.workspace { margin-top: 24px; }
+.list { display: grid; gap: 20px; margin-top: 20px; }
+.card { display: grid; grid-template-columns: minmax(120px, 220px) minmax(0, 1fr); gap: 24px; border-top: 1px solid var(--border, #ccc); padding: 24px 0; }
+.image { display: block; width: 100%; max-height: 280px; object-fit: contain; background: #8881; }
+.content { min-width: 0; }
+.content h2 { margin: 0 0 12px; font-size: 20px; overflow-wrap: anywhere; }
+.content p { line-height: 1.7; margin: 12px 0; }
+.content details { margin: 16px 0; }
+.fields { display: grid; gap: 14px; border: 0; padding: 12px 0; min-width: 0; }
+.fields label { display: grid; gap: 8px; }
+.fields input, .fields textarea { width: 100%; padding: 10px; color: inherit; background: transparent; border: 1px solid var(--border, #888); border-radius: 4px; font: inherit; }
+.fields textarea { resize: vertical; }
+.prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.error { color: #d7493a; }
+@media (max-width: 640px) { .card { grid-template-columns: minmax(0, 1fr); gap: 16px; } .image { max-height: 220px; } }

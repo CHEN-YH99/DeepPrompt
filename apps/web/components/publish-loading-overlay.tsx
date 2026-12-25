@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-type Intent = "submit" | "draft";
+type Intent = "submit" | "draft" | "generate";
 
 type Stage = {
   code: string;
@@ -33,7 +33,7 @@ export function PublishLoadingOverlay() {
   const [packets, setPackets] = useState(0);
   const [bytes, setBytes] = useState(0);
 
-  const stages = intent === "draft" ? STAGES_DRAFT : STAGES_PUBLISH;
+  const stages = intent !== "submit" ? STAGES_DRAFT : STAGES_PUBLISH;
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -46,7 +46,9 @@ export function PublishLoadingOverlay() {
       event.preventDefault();
 
       const submitter = event.submitter as HTMLButtonElement | null;
-      const value: Intent = submitter?.value === "draft" ? "draft" : "submit";
+      const value: Intent = submitter?.value === "generate"
+        ? "generate"
+        : submitter?.value === "draft" ? "draft" : "submit";
 
       const submitButtons = form!.querySelectorAll<HTMLButtonElement>('button[type="submit"]');
       submitButtons.forEach((btn) => {
@@ -114,12 +116,14 @@ export function PublishLoadingOverlay() {
     return <span ref={sentinelRef} aria-hidden="true" style={{ display: "none" }} />;
   }
 
-  const isDraft = intent === "draft";
+  const isDraft = intent !== "submit";
   const headlineLine1 = isDraft ? "草稿" : "传输";
   const headlineLine2 = isDraft ? "归档" : "进行";
   const headlineLine3 = isDraft ? "中" : "中";
   const headlineAscii = isDraft ? "DRAFT VAULT" : "SECURE UPLINK";
-  const subline = isDraft
+  const subline = intent === "generate"
+    ? "正在保存私密草稿，随后前往 Imagora 生图。"
+    : isDraft
     ? "正在将草稿写入私密档案库，仅作者本人可见。"
     : "正在通过加密通道把提示词推送至公共节点，请勿关闭页面。";
   const unitLabel = isDraft ? "UNIT / TX-DRAFT-04" : "UNIT / TX-LIVE-08";

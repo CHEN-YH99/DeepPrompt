@@ -38,6 +38,8 @@ export type AuthUser = {
   nickname: string;
   role: UserRole;
   points: number;
+  local_password_set?: boolean;
+  auth_token_version?: number;
 };
 
 export type AuthTokens = {
