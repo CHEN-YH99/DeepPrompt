@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Express, Request, RequestHandler } from "express";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { z } from "zod";
 
 type Client = {
@@ -96,7 +96,7 @@ export async function ingestArchive(pool: ArchivePool, uploadsDir: string,
 
     const bytes = Buffer.from(payload.contentBase64, "base64");
     if (!bytes.length || bytes.length > 10 * 1024 * 1024) throw new Error("INVALID_IMAGE_DATA");
-    let info: sharp.Metadata;
+    let info: Metadata;
     let thumbnail: Buffer;
     try {
       info = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();

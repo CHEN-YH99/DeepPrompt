@@ -34,7 +34,8 @@ function submit(req) {
   return workAsyncStorage.run({
     route: "/api/prompts",
     page: "/api/prompts/route",
-    incrementalCache: {}
+    incrementalCache: {},
+    cacheLifeProfiles: { max: { stale: 300, revalidate: 60, expire: 300 } }
   }, () => POST(req));
 }
 

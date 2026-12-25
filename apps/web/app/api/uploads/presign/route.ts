@@ -15,7 +15,6 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    console.log("[presign] request body", body);
 
     const response = await fetch(`${apiBaseUrl}/v1/uploads/presign`, {
       method: "POST",
@@ -28,7 +27,6 @@ export async function POST(request: NextRequest) {
     });
 
     const data = await response.json();
-    console.log("[presign] backend response", response.status, data);
 
     if (!response.ok) {
       return NextResponse.json(data, { status: response.status });
