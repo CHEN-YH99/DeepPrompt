@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFile, readdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import dotenv from "dotenv";
 import express from "express";
@@ -18,9 +16,23 @@ function canonical(value) {
   return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
 }
 
-test("archive upload removes files and draft rows when the database insert fails", async (t) => {
-  const uploads = await mkdtemp(path.join(tmpdir(), "imagora-archive-rollback-"));
-  t.after(() => rm(uploads, { recursive: true, force: true }));
+function testStorage() {
+  const objects = new Map(), writes = [];
+  return {
+    objects, writes,
+    async put(key, data) {
+      writes.push(key);
+      objects.set(key, Buffer.from(data));
+      return "https://images.test/" + key;
+    },
+    async read(key) { return objects.get(key); },
+    async remove(key) { objects.delete(key); }
+  };
+}
+
+test("archive insert failure rolls back and removes both objects", async () => {
+  const storage = testStorage();
+  let rolledBack = false;
   const userId = randomUUID(), promptId = randomUUID();
   const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: "white" } }).png().toBuffer();
   const payload = archiveImageSchema.parse({
@@ -32,14 +44,17 @@ test("archive upload removes files and draft rows when the database insert fails
   });
   const pool = { async connect() { return {
     async query(sql) {
+      if (sql === "ROLLBACK") rolledBack = true;
       if (sql.includes("imagora_identity_links")) return { rows: [{ id: userId }] };
       if (sql.includes("INSERT INTO prompts")) return { rows: [{ id: promptId }] };
       if (sql.includes("INSERT INTO imagora_archives")) throw new Error("SIMULATED_ARCHIVE_INSERT_FAILURE");
       return { rows: [] };
     }, release() {}
   }; } };
-  await assert.rejects(ingestArchive(pool, uploads, payload, "http://localhost:3010"), /SIMULATED_ARCHIVE_INSERT_FAILURE/);
-  assert.deepEqual(await readdir(uploads), []);
+  await assert.rejects(ingestArchive(pool, storage, payload), /SIMULATED_ARCHIVE_INSERT_FAILURE/);
+  assert.equal(rolledBack, true);
+  assert.equal(new Set(storage.writes).size, 2);
+  assert.equal(storage.objects.size, 0);
 });
 
 test("archive workflow uses isolated PostgreSQL for ownership, retries, drafts and author approval", async (t) => {
@@ -55,25 +70,17 @@ test("archive workflow uses isolated PostgreSQL for ownership, retries, drafts a
     t.skip("Local PostgreSQL is unavailable"); return;
   }
   const schema = "archive_test_" + randomUUID().replaceAll("-", "");
-  const uploads = await mkdtemp(path.join(tmpdir(), "imagora-archive-"));
+  const storage = testStorage();
   const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}`, max: 4 });
-  const oldEnv = { secret: process.env.IMAGORA_INTERNAL_HMAC_SECRET, uploads: process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR,
-    publicUrl: process.env.DEEPPROMPT_API_PUBLIC_URL, apiBase: process.env.NEXT_PUBLIC_API_BASE_URL };
+  const previousSecret = process.env.IMAGORA_INTERNAL_HMAC_SECRET;
   const secret = "archive-integration-local-test-secret";
   process.env.IMAGORA_INTERNAL_HMAC_SECRET = secret;
-  process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR = uploads;
-  delete process.env.DEEPPROMPT_API_PUBLIC_URL;
-  delete process.env.NEXT_PUBLIC_API_BASE_URL;
   t.after(async () => {
     await pool.end();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
     await admin.end();
-    await rm(uploads, { recursive: true, force: true });
-    for (const [key, value] of Object.entries({ IMAGORA_INTERNAL_HMAC_SECRET: oldEnv.secret,
-      DEEPPROMPT_LOCAL_UPLOADS_DIR: oldEnv.uploads, DEEPPROMPT_API_PUBLIC_URL: oldEnv.publicUrl,
-      NEXT_PUBLIC_API_BASE_URL: oldEnv.apiBase })) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
+    if (previousSecret === undefined) delete process.env.IMAGORA_INTERNAL_HMAC_SECRET;
+    else process.env.IMAGORA_INTERNAL_HMAC_SECRET = previousSecret;
   });
   await admin.query(`CREATE SCHEMA ${schema}`);
   const schemaSql = await readFile(new URL("../../../packages/database/src/schema.sql", import.meta.url), "utf8");
@@ -97,6 +104,7 @@ test("archive workflow uses isolated PostgreSQL for ownership, retries, drafts a
   const app = express();
   app.use(express.json({ limit: "16mb" }));
   registerImagoraBridgeRoutes(app, pool, {
+    storage,
     requireAuth(req,res,next) {
       const id = req.get("authorization")?.replace("Bearer ", "");
       if (id !== userA && id !== userB) { res.status(401).end(); return; }
@@ -138,8 +146,10 @@ test("archive workflow uses isolated PostgreSQL for ownership, retries, drafts a
     const images = await pool.query("SELECT * FROM prompt_images WHERE prompt_id=$1",[draft.promptId]);
     assert.equal(images.rows.length,1);
     assert.deepEqual([images.rows[0].width,images.rows[0].height],[2,3]);
-    const image = await fetch(images.rows[0].url);
-    assert.deepEqual(Buffer.from(await image.arrayBuffer()),bytes);
+    const url = new URL(images.rows[0].url);
+    assert.equal(url.origin, "https://images.test");
+    assert.deepEqual(await storage.read(url.pathname.slice(1)), bytes);
+    assert.equal(storage.writes.length, 2);
   });
   await t.test("unlinked identities and direct writes to other owners are rejected", async () => {
     assert.equal((await ingest({...payload,imagoraUserId:"not-linked"})).status,409);

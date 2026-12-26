@@ -22,20 +22,23 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Lint
-        run: npm run lint --if-present
+        run: pnpm run lint
 
       - name: Typecheck
-        run: npm run typecheck --if-present
+        run: pnpm run typecheck
 
       - name: Test
-        run: npm run test --if-present
+        run: pnpm run test
+
+      - name: Build API and Web
+        run: pnpm run build
 
   deploy-staging:
     needs: test
@@ -45,15 +48,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v4
       - name: Deploy API to Railway (staging)
         if: vars.RAILWAY_SERVICE_ID != ''
-        run: npx railway deploy --service ${{ vars.RAILWAY_SERVICE_ID }} --environment staging
+        run: pnpm dlx @railway/cli deploy --service ${{ vars.RAILWAY_SERVICE_ID }} --environment staging
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
 
       - name: Deploy Web to Vercel (preview)
         if: vars.VERCEL_ORG_ID != ''
-        run: npx vercel deploy --yes --token ${{ secrets.VERCEL_TOKEN }}
+        run: pnpm dlx vercel deploy --yes --token ${{ secrets.VERCEL_TOKEN }}
         working-directory: apps/web
         env:
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
@@ -67,15 +74,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v4
       - name: Deploy API to Railway (production)
         if: vars.RAILWAY_SERVICE_ID != ''
-        run: npx railway deploy --service ${{ vars.RAILWAY_SERVICE_ID }} --environment production
+        run: pnpm dlx @railway/cli deploy --service ${{ vars.RAILWAY_SERVICE_ID }} --environment production
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
 
       - name: Deploy Web to Vercel (production)
         if: vars.VERCEL_ORG_ID != ''
-        run: npx vercel deploy --prod --yes --token ${{ secrets.VERCEL_TOKEN }}
+        run: pnpm dlx vercel deploy --prod --yes --token ${{ secrets.VERCEL_TOKEN }}
         working-directory: apps/web
         env:
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}

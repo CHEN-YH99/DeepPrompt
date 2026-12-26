@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import {
   HeadObjectCommand,
-  S3Client,
   PutObjectCommand,
   GetObjectCommand
 } from "@aws-sdk/client-s3";
@@ -38,6 +37,7 @@ import type {
 } from "@deepprompt/types";
 import { Pool } from "pg";
 import { createClient, type RedisClientType } from "redis";
+import { createR2Client, archiveStorage } from "./archive-storage.js";
 import { registerImagoraBridgeRoutes } from "./imagora-bridge.js";
 import { registerImagoraSsoRoutes } from "./imagora-sso.js";
 import { updateLocalPassword } from "./account-security.js";
@@ -2743,28 +2743,12 @@ app.get("/v1/invites/:code/check", async (req, res) => {
 
 // ── R2 / S3 presign upload ──────────────────────────────────────────
 
-const r2AccountId = process.env.R2_ACCOUNT_ID ?? "";
-const r2AccessKeyId = process.env.R2_ACCESS_KEY_ID ?? "";
-const r2SecretAccessKey = process.env.R2_SECRET_ACCESS_KEY ?? "";
 const r2BucketName = process.env.R2_BUCKET_NAME ?? "deepprompt-assets";
 const r2PublicUrl = (process.env.R2_PUBLIC_URL ?? "").replace(/\/$/, "");
 
-let s3Client: S3Client | null = null;
-if (r2AccountId && r2AccessKeyId && r2SecretAccessKey) {
-  s3Client = new S3Client({
-    region: "auto",
-    endpoint: `https://${r2AccountId}.r2.cloudflarestorage.com`,
-    credentials: {
-      accessKeyId: r2AccessKeyId,
-      secretAccessKey: r2SecretAccessKey
-    },
-    requestChecksumCalculation: "WHEN_REQUIRED",
-    responseChecksumValidation: "WHEN_REQUIRED"
-  });
-  console.log("[api] R2 client initialized for bucket:", r2BucketName);
-} else {
-  console.warn("[api] R2 credentials not set — presign upload unavailable, falling back to local disk");
-}
+const s3Client = createR2Client();
+const archives = s3Client && r2PublicUrl ? archiveStorage(s3Client, r2BucketName, r2PublicUrl) : undefined;
+if (!archives) console.warn("[api] Configure R2 credentials and R2_PUBLIC_URL to enable Imagora archives");
 
 app.post("/v1/uploads/presign", requireAuth, uploadLimiter, async (req, res) => {
   if (!s3Client) {
@@ -2915,6 +2899,7 @@ app.post("/v1/uploads/confirm/:key", requireAuth, uploadLimiter, async (req, res
 });
 
 registerImagoraBridgeRoutes(app, pgClient, {
+  storage: archives,
   onImagesChanged: invalidatePromptListCache,
   requireAuth,
   viewer: (req) => (req as AuthedRequest).user

@@ -1,28 +1,14 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { archiveStorage } from "../src/archive-storage.ts";
 import test from "node:test";
 import express from "express";
 import sharp from "sharp";
-import { registerImagoraBridgeRoutes, resolveImagoraUploadsDir } from "../src/imagora-bridge.ts";
+import { registerImagoraBridgeRoutes } from "../src/imagora-bridge.ts";
 
-test("default Imagora uploads directory is independent of the API process working directory", (t) => {
-  const previousUploadsDir = process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR;
-  const previousCwd = process.cwd();
-  t.after(() => {
-    if (previousUploadsDir === undefined) delete process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR;
-    else process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR = previousUploadsDir;
-    process.chdir(previousCwd);
-  });
-
-  delete process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR;
-  process.chdir(os.tmpdir());
-  const apiSourceDir = path.dirname(fileURLToPath(new URL("../src/imagora-bridge.ts", import.meta.url)));
-  assert.equal(resolveImagoraUploadsDir(), path.resolve(apiSourceDir, "../uploads/imagora"));
+test("archive storage requires an HTTPS public URL", () => {
+  assert.throws(() => archiveStorage({}, "test", "http://images.test"), /Invalid R2/);
 });
 
 test("Imagora ingest rejects non-UUID prompt IDs before accessing persistence", async (t) => {
@@ -35,6 +21,7 @@ test("Imagora ingest rejects non-UUID prompt IDs before accessing persistence", 
   });
 
   let connections = 0;
+  const options = {};
   const app = express();
   registerImagoraBridgeRoutes(app, {
     async connect() {
@@ -44,7 +31,7 @@ test("Imagora ingest rejects non-UUID prompt IDs before accessing persistence", 
         release() {}
       };
     }
-  });
+  }, options);
   const server = app.listen(0, "127.0.0.1");
   t.after(() => new Promise((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
@@ -97,6 +84,11 @@ test("Imagora ingest rejects non-UUID prompt IDs before accessing persistence", 
   assert.equal(unsigned.status, 401);
   assert.equal(connections, 0);
 
+  const unavailable = await ingest(validId);
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).error.code, "ARCHIVE_STORAGE_UNAVAILABLE");
+  assert.equal(connections, 0);
+  options.storage = archiveStorage({ send: () => assert.fail() }, "test", "https://images.test");
   const missing = await ingest(validId);
   assert.equal(missing.status, 409);
   assert.equal((await missing.json()).error.code, "ACCOUNT_NOT_LINKED");
@@ -180,57 +172,42 @@ test("Imagora generation callback acknowledges status without persisting preview
   assert.equal(queries.some((sql) => sql.includes("INSERT INTO prompt_images")), false);
 });
 
-test("Imagora ingest serves the persisted image from the same API upload directory", async (t) => {
+test("Imagora ingest stores the original and thumbnail in object storage", async (t) => {
   const secret = "imagora-bridge-image-roundtrip-secret";
-  const uploadsDir = await mkdtemp(path.join(os.tmpdir(), "deepprompt-imagora-"));
+  const objects = new Map();
   const previousSecret = process.env.IMAGORA_INTERNAL_HMAC_SECRET;
-  const previousUploadsDir = process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR;
-  const previousPublicApiUrl = process.env.DEEPPROMPT_API_PUBLIC_URL;
-  delete process.env.DEEPPROMPT_API_PUBLIC_URL;
+  const storage = archiveStorage({
+    async send({ input }) { objects.set(input.Key, input); }
+  }, "test", "https://images.test");
   process.env.IMAGORA_INTERNAL_HMAC_SECRET = secret;
-  process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR = uploadsDir;
 
   const app = express();
   const promptId = "03808a6d-f030-4d2e-bb5e-6f2e4c011c70";
-  let storedUrl;
+  let storedUrl, thumbUrl;
   registerImagoraBridgeRoutes(app, {
     async connect() {
       return {
         async query(sql, values = []) {
           if (sql.includes("imagora_identity_links")) return { rows: [{ id: "owner-id" }] };
           if (sql.includes("SELECT author_id, status FROM prompts")) return { rows: [{ author_id: "owner-id", status: "draft" }] };
-          if (sql.includes("INSERT INTO imagora_archives")) { storedUrl = values[5]; return { rows: [{ id: "archive-id" }] }; }
-          if (sql.includes("SELECT id FROM prompts WHERE id = $1 LIMIT 1")) {
-            return { rows: [{ id: values[0] }] };
-          }
-          if (sql.includes("SELECT id, cover_url FROM prompts")) {
-            return { rows: [{ id: values[0], cover_url: null }] };
-          }
-          if (sql.includes("SELECT url, thumb_url, width, height, file_size FROM prompt_images")) {
-            return { rows: [] };
-          }
-          if (sql.includes("MAX(sort_order)")) {
-            return { rows: [{ next_order: 0 }] };
+          if (sql.includes("INSERT INTO imagora_archives")) {
+            [storedUrl, thumbUrl] = values.slice(5, 7);
+            return { rows: [{ id: "archive-id" }] };
           }
           return { rows: [] };
         },
         release() {}
       };
     }
-  });
+  }, { storage });
 
   const server = app.listen(0, "127.0.0.1");
   t.after(async () => {
     if (previousSecret === undefined) delete process.env.IMAGORA_INTERNAL_HMAC_SECRET;
     else process.env.IMAGORA_INTERNAL_HMAC_SECRET = previousSecret;
-    if (previousUploadsDir === undefined) delete process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR;
-    else process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR = previousUploadsDir;
-    if (previousPublicApiUrl === undefined) delete process.env.DEEPPROMPT_API_PUBLIC_URL;
-    else process.env.DEEPPROMPT_API_PUBLIC_URL = previousPublicApiUrl;
     await new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));
     });
-    await rm(uploadsDir, { recursive: true, force: true });
   });
   await once(server, "listening");
 
@@ -269,11 +246,14 @@ test("Imagora ingest serves the persisted image from the same API upload directo
   assert.equal(ingestResponse.status, 200);
   const ingest = await ingestResponse.json();
   assert.equal(ingest.data.promptId, promptId);
-  assert.match(storedUrl, /\/v1\/uploads\/imagora\/[a-f0-9]{32}\.png$/);
-
-  const imageResponse = await fetch(storedUrl);
-  assert.equal(imageResponse.status, 200);
-  assert.match(imageResponse.headers.get("content-type") ?? "", /^image\/png/);
-  assert.equal(imageResponse.headers.get("cross-origin-resource-policy"), "cross-origin");
-  assert.deepEqual(Buffer.from(await imageResponse.arrayBuffer()), imageBytes);
+  assert.equal(objects.size, 2);
+  const key = new URL(storedUrl).pathname.slice(1);
+  assert.match(key, /^imagora\/[a-f0-9-]{36}\.png$/);
+  assert.equal(storedUrl, "https://images.test/" + key);
+  assert.equal(objects.get(key).ContentType, "image/png");
+  assert.deepEqual(objects.get(key).Body, imageBytes);
+  const thumb = key.slice(0, -4) + "-thumb.webp";
+  assert.equal(thumbUrl, "https://images.test/" + thumb);
+  assert.equal(objects.get(thumb).ContentType, "image/webp");
+  assert.equal((await sharp(objects.get(thumb).Body).metadata()).format, "webp");
 });

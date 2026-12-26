@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import type { ArchiveStorage } from "./archive-storage.js";
 import express, { type Express, type Request } from "express";
 import type { RequestHandler } from "express";
 import { archiveImageSchema, ingestArchive, archiveError, registerImagoraArchiveRoutes } from "./imagora-archives.js";
@@ -120,43 +119,23 @@ export async function submitImagoraGeneration(
 }
 
 type ImagoraBridgeOptions = {
+  storage?: ArchiveStorage;
   onImagesChanged?: () => Promise<void> | void;
   requireAuth?: RequestHandler;
   viewer?: (req: Request) => { id: string; role: string };
 };
-
-export function resolveImagoraUploadsDir(): string {
-  const apiDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const configuredUploadsDir = process.env.DEEPPROMPT_LOCAL_UPLOADS_DIR?.trim();
-  return configuredUploadsDir
-    ? path.resolve(configuredUploadsDir)
-    : path.resolve(apiDirectory, "uploads", "imagora");
-}
 
 export function registerImagoraBridgeRoutes(
   app: Express,
   pgClient: PgPoolLike,
   options: ImagoraBridgeOptions = {}
 ): void {
-  const localUploadsDir = resolveImagoraUploadsDir();
   registerImagoraArchiveRoutes(app, pgClient, {
     requireAuth: options.requireAuth ?? ((_req, res) => { res.status(401).end(); }),
     viewer: options.viewer ?? (() => { throw new Error("UNAUTHORIZED"); }),
     verify: verifyInternalPayload,
     onChanged: options.onImagesChanged
   });
-  app.use(
-    "/v1/uploads/imagora",
-    express.static(localUploadsDir, {
-      fallthrough: false,
-      maxAge: "30d",
-      immutable: true,
-      setHeaders: (res) => {
-        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
-      }
-    })
-  );
-
   app.post(
     "/v1/internal/imagora/ingest-image",
     express.json({ limit: "16mb" }),
@@ -187,7 +166,11 @@ export function registerImagoraBridgeRoutes(
       }
 
       try {
-        const result = await ingestArchive(pgClient, localUploadsDir, parsed.data, resolvePublicApiBaseUrl(req));
+        if (!options.storage) {
+          res.status(503).json({ error: { code: "ARCHIVE_STORAGE_UNAVAILABLE" } });
+          return;
+        }
+        const result = await ingestArchive(pgClient, options.storage, parsed.data);
         if (!result.deduplicated) {
           await options.onImagesChanged?.();
         }
@@ -255,16 +238,6 @@ async function ensureCallbackPromptExists(pgClient: PgPoolLike, promptId: string
   } finally {
     client.release();
   }
-}
-
-function resolvePublicApiBaseUrl(req: Request): string {
-  const configured =
-    process.env.DEEPPROMPT_API_PUBLIC_URL?.trim() ||
-    process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, "");
-  const host = req.get("host")?.trim() || `localhost:${process.env.API_PORT ?? process.env.PORT ?? 3010}`;
-  const normalizedHost = host.startsWith("127.0.0.1") ? host.replace("127.0.0.1", "localhost") : host;
-  return `${req.protocol || "http"}://${normalizedHost}`;
 }
 
 function canonicalInternalJson(value: unknown): string {

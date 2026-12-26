@@ -2,31 +2,28 @@
   "name": "deepprompt",
   "version": "0.1.0",
   "private": true,
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
   "scripts": {
-    "predev:web": "node -e \"const [major,minor]=process.versions.node.split('.').map(Number); if(major<20||(major===20&&minor<9)){console.error('Node version must be >=20.9. Current: '+process.versions.node); process.exit(1)}\"",
-    "prebuild": "node -e \"const [major,minor]=process.versions.node.split('.').map(Number); if(major<20||(major===20&&minor<9)){console.error('Node version must be >=20.9. Current: '+process.versions.node); process.exit(1)}\"",
     "dev": "turbo run dev --parallel",
-    "dev:web": "npm run dev --workspace @deepprompt/web",
-    "dev:api": "npm run dev --workspace @deepprompt/api",
-    "db:init": "npm run migrate --workspace @deepprompt/database",
-    "build": "npm run build --workspaces --if-present",
-    "start:web": "npm run start --workspace @deepprompt/web -- --port 3001",
-    "start:api": "npm run start --workspace @deepprompt/api",
-    "lint": "npm run lint --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
-    "prepare": "husky || true"
+    "dev:web": "pnpm --filter @deepprompt/web run dev",
+    "dev:api": "pnpm --filter @deepprompt/api run dev",
+    "db:init": "pnpm run db:migrate && pnpm run db:seed",
+    "build": "pnpm -r --if-present run build",
+    "start:web": "pnpm --filter @deepprompt/web run start --port 3001",
+    "start:api": "pnpm --filter @deepprompt/api run start",
+    "lint": "pnpm -r --if-present run lint",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "pnpm -r --if-present run test",
+    "prepare": "husky || true",
+    "db:migrate": "pnpm --filter @deepprompt/database run migrate",
+    "db:seed": "pnpm --filter @deepprompt/database run seed",
+    "archives:migrate": "pnpm --filter @deepprompt/api run archives:migrate"
   },
   "devDependencies": {
     "husky": "^9.1.7",
     "turbo": "^2.5.3"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "24.x"
   },
   "packageManager": "pnpm@12.30.1"
 }

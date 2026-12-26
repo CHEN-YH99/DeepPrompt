@@ -28,7 +28,7 @@ const allMigrationFiles = fs.existsSync(migrationsDir)
 const transactionalMigrations = allMigrationFiles.filter((f) => !f.name.endsWith(".concurrent.sql"));
 const concurrentMigrations = allMigrationFiles.filter((f) => f.name.endsWith(".concurrent.sql"));
 
-const seedSql = fs.readFileSync(seedPath, "utf8");
+const seedOnly = process.argv.includes("--seed-only");
 
 dotenv.config({ path: rootEnvPath });
 
@@ -45,32 +45,34 @@ async function run() {
   });
   await client.connect();
   try {
+    // 同一数据库只允许一个迁移进程，锁在连接关闭时自动释放。
+    await client.query("SELECT pg_advisory_lock(hashtext('deepprompt:schema'))");
     await client.query("BEGIN");
-    await client.query(schemaSql);
-    if (gate5SchemaSql.trim().length > 0) {
-      await client.query(gate5SchemaSql);
+    if (seedOnly) {
+      await client.query(fs.readFileSync(seedPath, "utf8"));
+      await client.query("COMMIT");
+      console.log("[database] missing default models initialized");
+      return;
     }
-    for (const migration of transactionalMigrations) {
-      console.log(`[database] applying migration ${migration.name}`);
-      await client.query(migration.sql);
+    await client.query("CREATE TABLE IF NOT EXISTS deepprompt_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+    const applied = new Set((await client.query<{ name: string }>("SELECT name FROM deepprompt_migrations")).rows.map(row => row.name));
+    const record = (name: string) => client.query("INSERT INTO deepprompt_migrations(name) VALUES ($1)", [name]);
+    for (const file of [{ name: "schema.sql", sql: schemaSql }, { name: "schema-gate5.sql", sql: gate5SchemaSql }, ...transactionalMigrations]) {
+      if (applied.has(file.name) || !file.sql.trim()) continue;
+      console.log("[database] applying", file.name);
+      await client.query(file.sql);
+      await record(file.name);
     }
-    await client.query(seedSql);
     await client.query("COMMIT");
-    console.log("[database] migration + seed complete");
-
-    for (const migration of concurrentMigrations) {
-      console.log(`[database] applying concurrent migration ${migration.name} (outside transaction)`);
-      const statements = migration.sql
-        .split(";")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      for (const stmt of statements) {
+    for (const file of concurrentMigrations) {
+      if (applied.has(file.name)) continue;
+      // CONCURRENTLY 语句不能在事务内执行。整份文件成功后才记录，失败可重试。
+      for (const stmt of file.sql.split(";").map(sql => sql.trim()).filter(Boolean)) {
         await client.query(stmt);
       }
+      await record(file.name);
     }
-    if (concurrentMigrations.length > 0) {
-      console.log("[database] concurrent migrations complete");
-    }
+    console.log("[database] migration complete");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
