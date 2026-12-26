@@ -66,14 +66,4 @@ VALUES
     3,
     ARRAY['OPEN','FAST','LOCAL']
   )
-ON CONFLICT (id) DO UPDATE SET
-  display_name = EXCLUDED.display_name,
-  vendor = EXCLUDED.vendor,
-  logo_url = EXCLUDED.logo_url,
-  official_url = EXCLUDED.official_url,
-  prompt_format = EXCLUDED.prompt_format,
-  supports_neg = EXCLUDED.supports_neg,
-  param_schema = EXCLUDED.param_schema,
-  is_active = EXCLUDED.is_active,
-  sort_order = EXCLUDED.sort_order,
-  feature_tags = EXCLUDED.feature_tags;
+ON CONFLICT (id) DO NOTHING;

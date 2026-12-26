@@ -1,6 +1,4 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { uploadArchivePair, discardArchiveObjects, type ArchiveStorage } from "./archive-storage.js";
 import type { Express, Request, RequestHandler } from "express";
 import sharp, { type Metadata } from "sharp";
 import { z } from "zod";
@@ -63,10 +61,10 @@ async function attachImage(client: Client, promptId: string, image: {
   await client.query("UPDATE prompts SET status = CASE WHEN status = 'approved' THEN 'pending'::prompt_status ELSE status END, updated_at = NOW() WHERE id = $1", [promptId]);
 }
 
-export async function ingestArchive(pool: ArchivePool, uploadsDir: string,
-  payload: z.infer<typeof archiveImageSchema>, publicBase: string) {
+export async function ingestArchive(pool: ArchivePool, storage: ArchiveStorage,
+  payload: z.infer<typeof archiveImageSchema>) {
   const client = await pool.connect();
-  const createdFiles: string[] = [];
+  const createdKeys: string[] = [];
   let commitStarted = false;
   try {
     await client.query("BEGIN");
@@ -117,18 +115,8 @@ export async function ingestArchive(pool: ArchivePool, uploadsDir: string,
       if (!promptId) throw new Error("ARCHIVE_FAILED");
     }
 
-    const fileKey = crypto.createHash("sha256").update(requestKey).digest("hex").slice(0, 32);
-    const ext = payload.mimeType === "image/jpeg" ? "jpg" : payload.mimeType.split("/")[1];
-    await fs.mkdir(uploadsDir, { recursive: true });
-    const imagePath = path.join(uploadsDir, `${fileKey}.${ext}`);
-    const thumbnailPath = path.join(uploadsDir, `${fileKey}-thumb.webp`);
-    await fs.writeFile(imagePath, bytes, { flag: "wx" });
-    createdFiles.push(imagePath);
-    await fs.writeFile(thumbnailPath, thumbnail, { flag: "wx" });
-    createdFiles.push(thumbnailPath);
-    const image = { image_url: `${publicBase}/v1/uploads/imagora/${fileKey}.${ext}`,
-      thumb_url: `${publicBase}/v1/uploads/imagora/${fileKey}-thumb.webp`,
-      width: info.width!, height: info.height!, file_size: bytes.length };
+    const urls = await uploadArchivePair(storage, bytes, thumbnail, payload.mimeType, createdKeys);
+    const image = { ...urls, width: info.width!, height: info.height!, file_size: bytes.length };
     const status = payload.mode === "submission" ? "pending" : "saved";
     const result = await client.query<{ id: string }>(
       `INSERT INTO imagora_archives (request_key, user_id, prompt_id, mode, status, image_url, thumb_url, width, height, file_size, metadata)
@@ -138,11 +126,10 @@ export async function ingestArchive(pool: ArchivePool, uploadsDir: string,
     if (payload.mode !== "submission") await attachImage(client, promptId!, image);
     commitStarted = true;
     await client.query("COMMIT");
-    createdFiles.length = 0;
     return { archiveId: result.rows[0]!.id, promptId: promptId!, status, deduplicated: false };
   } catch (error) {
-    if (!commitStarted) await Promise.all(createdFiles.map((filePath) => fs.unlink(filePath).catch(() => undefined)));
     await client.query("ROLLBACK").catch(() => undefined);
+    if (!commitStarted) await discardArchiveObjects(storage, createdKeys);
     throw error;
   } finally { client.release(); }
 }
